@@ -266,6 +266,7 @@ class MainActivity : Activity() {
 
     private val REQ_PICK = 1
     private val REQ_PERM = 2
+    private val REQ_WRITE = 3
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -279,7 +280,7 @@ class MainActivity : Activity() {
         fun btn(t: String, f: () -> Unit): Button {
             val b = Button(this)
             b.text = t
-            b.isAllCaps = false
+            b.transformationMethod = null
             b.setOnClickListener { f() }
             return b
         }
@@ -427,7 +428,10 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_PERM && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) loadRecent()
+        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            if (requestCode == REQ_PERM) loadRecent()
+            if (requestCode == REQ_WRITE) start()
+        }
     }
 
     private fun loadRecent() {
@@ -463,6 +467,10 @@ class MainActivity : Activity() {
     private fun ui(f: () -> Unit) { runOnUiThread { f() } }
 
     private fun start() {
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_WRITE)
+            return
+        }
         val sel = ArrayList<Item>()
         val cp = list.checkedItemPositions
         for (i in 0 until items.size) if (cp.get(i)) sel.add(items[i])
@@ -503,7 +511,7 @@ class MainActivity : Activity() {
                     progress.visibility = View.GONE
                     startBtn.isEnabled = true
                     statusTv.text = "تمام شد. محل ذخیره: Download/PrintClean"
-                    if (outs.isNotEmpty()) shareBtn.visibility = View.VISIBLE
+                    if (outs.isNotEmpty() && Build.VERSION.SDK_INT >= 29) shareBtn.visibility = View.VISIBLE
                     AlertDialog.Builder(this).setTitle("نتیجه").setMessage(report.toString())
                         .setPositiveButton("باشه", null).show()
                 }
@@ -615,13 +623,20 @@ class MainActivity : Activity() {
     }
 
     private fun save(bytes: ByteArray, name: String): Uri? {
-        val v = ContentValues()
-        v.put(MediaStore.Downloads.DISPLAY_NAME, name)
-        v.put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-        v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/PrintClean")
-        val u = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: return null
-        contentResolver.openOutputStream(u)?.use { it.write(bytes) }
-        return u
+        if (Build.VERSION.SDK_INT >= 29) {
+            val v = ContentValues()
+            v.put(MediaStore.Downloads.DISPLAY_NAME, name)
+            v.put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+            v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/PrintClean")
+            val u = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: return null
+            contentResolver.openOutputStream(u)?.use { it.write(bytes) }
+            return u
+        }
+        val dir = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "PrintClean")
+        dir.mkdirs()
+        val f = java.io.File(dir, name)
+        f.outputStream().use { it.write(bytes) }
+        return Uri.fromFile(f)
     }
 
     private fun share() {
